@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D 資料庫系統密室逃脫</title>
+    <style>
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none; -webkit-user-select: none;
+        }
+
+        #game-canvas { display: block; width: 100%; height: 100%; }
+
+        /* 準心 */
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px; transform: translate(-50%, -50%);
+            pointer-events: none; z-index: 10;
+        }
+        #crosshair::before, #crosshair::after {
+            content: ''; position: absolute; background: rgba(255, 255, 255, 0.8);
+        }
+        #crosshair::before { top: 9px; left: 0; width: 20px; height: 2px; }
+        #crosshair::after { top: 0; left: 9px; width: 2px; height: 20px; }
+
+        /* UI 覆蓋層 */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 20; display: none; /* 預設隱藏，開始後顯示 */
+            flex-direction: column; justify-content: space-between;
+        }
+
+        /* 頂部資訊列 */
+        #top-bar {
+            padding: 15px 20px; display: flex; justify-content: space-between;
+            color: #00ffcc; font-size: 1.2rem; font-weight: bold;
+            text-shadow: 1px 1px 3px #000;
+        }
+        
+        #stats-bar { display: flex; gap: 20px; }
+
+        /* 問題顯示框 */
+        #question-box {
+            position: absolute; top: 60px; left: 50%; transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7); border: 2px solid #00ffcc;
+            border-radius: 10px; padding: 20px; color: white; text-align: center;
+            width: 80%; max-width: 600px; font-size: 1.2rem;
+            display: none; box-shadow: 0 0 15px rgba(0, 255, 204, 0.5); line-height: 1.5;
+        }
+
+        /* 覆蓋畫面通用設定 */
+        .screen-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: white; pointer-events: auto;
+        }
+
+        /* 各層級控制 */
+        #init-screen { z-index: 200; cursor: pointer; }
+        #cover-screen { z-index: 100; background: #000; display: none; }
+        #start-screen, #game-over-screen { z-index: 50; display: none; }
+
+        h1 { color: #00ffcc; text-align: center; margin-bottom: 10px; text-shadow: 0 0 10px rgba(0,255,204,0.5);}
+        p { text-align: center; line-height: 1.5; font-size: 1.1rem; max-width: 80%; }
+
+        .btn {
+            margin-top: 20px; padding: 12px 30px; font-size: 1.2rem;
+            background: #00ffcc; color: #000; border: none; border-radius: 5px;
+            cursor: pointer; font-weight: bold; transition: transform 0.2s, background 0.2s;
+        }
+        .btn:hover { background: #00ccaa; transform: scale(1.05); }
+        .btn:disabled { background: #555; cursor: not-allowed; transform: none; }
+
+        /* 點擊提示動畫 */
+        .pulse-text {
+            animation: pulse 1.5s infinite; font-size: 1.5rem; font-weight: bold; color: #fff;
+        }
+        @keyframes pulse {
+            0% { opacity: 0.5; transform: scale(0.95); }
+            50% { opacity: 1; transform: scale(1.05); }
+            100% { opacity: 0.5; transform: scale(0.95); }
+        }
+
+        /* 排行榜與輸入區 */
+        .leaderboard-container {
+            background: rgba(255,255,255,0.1); border-radius: 10px;
+            padding: 20px; margin-top: 20px; width: 90%; max-width: 500px;
+        }
+        .submit-section { display: flex; gap: 10px; margin-bottom: 20px; justify-content: center; }
+        .submit-section input { padding: 10px; font-size: 1rem; border-radius: 5px; border: none; outline: none; width: 60%; }
+        .lb-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        .lb-table th, .lb-table td { padding: 8px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.2); }
+        .lb-table th { color: #00ffcc; }
+        .lb-table tr:nth-child(even) { background: rgba(255,255,255,0.05); }
+
+        /* 受傷/答錯閃屏 */
+        #damage-flash {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: red; opacity: 0; pointer-events: none;
+            transition: opacity 0.2s; z-index: 30;
+        }
+
+        /* 行動裝置控制器 */
+        #mobile-controls {
+            position: absolute; bottom: 0; left: 0; width: 100%; height: 50%;
+            pointer-events: none; z-index: 40; display: none;
+        }
+        #joystick-zone {
+            position: absolute; bottom: 20px; left: 20px; width: 150px; height: 150px;
+            background: rgba(255, 255, 255, 0.1); border-radius: 50%;
+            pointer-events: auto; border: 2px solid rgba(255, 255, 255, 0.3);
+        }
+        #joystick-knob {
+            position: absolute; top: 50%; left: 50%; width: 50px; height: 50px;
+            background: rgba(0, 255, 204, 0.5); border-radius: 50%;
+            transform: translate(-50%, -50%); pointer-events: none;
+        }
+        #look-zone {
+            position: absolute; top: 0; right: 0; width: 50%; height: 100%; pointer-events: auto;
+        }
+
+        @media (max-width: 768px) {
+            #question-box { font-size: 1rem; width: 90%; }
+            #top-bar { font-size: 0.9rem; flex-direction: column; gap: 5px;}
+            #stats-bar { justify-content: space-between; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="damage-flash"></div>
+
+    <!-- 步驟1：瀏覽器限制要求，點擊才能播音效 -->
+    <div id="init-screen" class="screen-overlay">
+        <div class="pulse-text">👉 點擊畫面載入遊戲 👈</div>
+        <p style="margin-top:20px; color:#aaa; font-size: 0.9rem;">(需要您的互動以啟用音效與音樂系統)</p>
+    </div>
+
+    <!-- 步驟2：遊戲 3 秒封面 -->
+    <div id="cover-screen" class="screen-overlay">
+        <img src="https://docs.google.com/drawings/d/e/2PACX-1vRJqxF-oRxxDw2LKR3OQ20O9oGk-NVITFhxpUZ9IV6-5A9ruZqOilgyTWGvUoveNYZe96tDews81O9s/pub?w=1440&h=1080" alt="遊戲封面" style="width: 100%; height: 100%; object-fit: contain;">
+    </div>
+
+    <!-- 步驟3：主選單 -->
+    <div id="start-screen" class="screen-overlay">
+        <h1>資料庫系統 密室逃脫</h1>
+        <p>
+            <b>遊戲目標：</b><br>
+            1. 射擊並清除房間內的所有病毒敵人。<br>
+            2. 敵人清空後，請走向標示正確答案的門進入下一關。<br>
+            <b>計分方式：</b>過關越快分數越高，答錯將扣除 500 分！
+        </p>
+        <p style="color:#aaa; font-size:0.9rem;">
+            (電腦：W/A/S/D 移動，滑鼠觀看，左鍵射擊 | 手機：虛擬搖桿與觸控)
+        </p>
+        <button class="btn" id="start-btn">開始遊戲</button>
+    </div>
+
+    <!-- 結算畫面 -->
+    <div id="game-over-screen" class="screen-overlay">
+        <h1 id="end-title">恭喜逃脫！</h1>
+        <p id="end-msg" style="font-size: 1.3rem; font-weight: bold; color: #ffeb3b;">
+            花費時間: <span id="final-time">0</span> 秒 <br>
+            最終得分: <span id="final-score">0</span>
+        </p>
+        
+        <div class="leaderboard-container">
+            <div class="submit-section" id="submit-section">
+                <input type="text" id="player-name" placeholder="輸入您的暱稱" maxlength="10">
+                <button class="btn" id="submit-score-btn" style="margin-top:0;">送出成績</button>
+            </div>
+            <h3 style="margin-top:0; color:white; border-bottom:1px solid #555; padding-bottom:5px;">🏆 全球排行榜</h3>
+            <div style="max-height: 150px; overflow-y: auto;">
+                <table class="lb-table">
+                    <thead><tr><th>排名</th><th>暱稱</th><th>分數</th><th>時間</th></tr></thead>
+                    <tbody id="lb-body"><tr><td colspan="4" style="text-align:center;">載入中...</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+        <button class="btn" id="restart-btn" style="background:#555; color:#fff;">再玩一次</button>
+    </div>
+
+    <div id="crosshair"></div>
+
+    <div id="ui-layer">
+        <div id="top-bar">
+            <span id="level-ui">關卡: 1 / 5</span>
+            <div id="stats-bar">
+                <span id="time-ui">時間: 0s</span>
+                <span id="score-ui">分數: 5000</span>
+                <span id="enemy-ui">病毒: 3</span>
+            </div>
+        </div>
+        <div id="question-box">問題將顯示在此處</div>
+    </div>
+
+    <div id="mobile-controls">
+        <div id="joystick-zone"><div id="joystick-knob"></div></div>
+        <div id="look-zone"></div>
+    </div>
+
+    <canvas id="game-canvas"></canvas>
+
+    <!-- 引入 Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <!-- 遊戲邏輯與 Firebase 整合 -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ==========================================
+        // 音效管理器 (Web Audio API 與 HTMLAudioElement)
+        // ==========================================
+        const Sound = {
+            ctx: null, 
+            bgmAudio: null, // 用於存放外部背景音樂
+            init: function() {
+                if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                if (this.ctx.state === 'suspended') this.ctx.resume();
+                
+                // 初始化外部背景音樂
+                if (!this.bgmAudio) {
+                    this.bgmAudio = new Audio('https://raw.githubusercontent.com/joslimzy/ITSGame/main/locked_room_procedure.mp3');
+                    this.bgmAudio.loop = true; // 循環播放
+                    this.bgmAudio.volume = 0.5; // 音量 50%
+                }
+            },
+            playTone: function(freq, type, duration, vol=0.1) {
+                if(!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+                osc.connect(gain); gain.connect(this.ctx.destination);
+                osc.start(); osc.stop(this.ctx.currentTime + duration);
+            },
+            playLaser: function() {
+                if(!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(880, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(110, this.ctx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.05, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.1);
+                osc.connect(gain); gain.connect(this.ctx.destination);
+                osc.start(); osc.stop(this.ctx.currentTime + 0.1);
+            },
+            playExplosion: function() {
+                this.playTone(100, 'sawtooth', 0.3, 0.1);
+                setTimeout(() => this.playTone(50, 'square', 0.4, 0.15), 50);
+            },
+            playCorrect: function() {
+                this.playTone(440, 'sine', 0.1, 0.1);
+                setTimeout(() => this.playTone(880, 'sine', 0.2, 0.1), 100);
+            },
+            playWrong: function() {
+                this.playTone(150, 'sawtooth', 0.3, 0.15);
+            },
+            playIntro: function() {
+                this.playTone(261.63, 'square', 0.2, 0.1); // C4
+                setTimeout(() => this.playTone(329.63, 'square', 0.2, 0.1), 200); // E4
+                setTimeout(() => this.playTone(392.00, 'square', 0.2, 0.1), 400); // G4
+                setTimeout(() => this.playTone(523.25, 'square', 0.6, 0.1), 600); // C5
+            },
+            playVictory: function() {
+                this.playIntro();
+                setTimeout(() => this.playTone(523.25, 'square', 0.4, 0.1), 1200);
+            },
+            startBGM: function() {
+                // 播放外部背景音樂
+                if(this.bgmAudio && this.bgmAudio.paused) {
+                    this.bgmAudio.play().catch(e => console.warn("BGM 播放被阻擋:", e));
+                }
+            },
+            stopBGM: function() {
+                // 暫停外部背景音樂
+                if(this.bgmAudio) { 
+                    this.bgmAudio.pause(); 
+                    this.bgmAudio.currentTime = 0; 
+                }
+            }
+        };
+
+        // ==========================================
+        // 遊戲資料
+        // ==========================================
+        const questions = [
+            { q: "您有兩個資料表，每個資料表都有三個資料列。您建立了一個使用「交叉聯結」的 SQL 查詢。請問這兩個資料表的笛卡兒乘積會包含多少個資料列？", options: ["3", "6", "9"], ans: "9" },
+            { q: "您的資料庫有一個 Department 資料表以及一個 Employee 資料表。您需要確保一位員工只能被借派到一個現有的部門。請問您應該對 Employee 資料表套用什麼？", options: ["主索引鍵", "外部索引鍵", "唯一條件約束"], ans: "外部索引鍵" },
+            { q: "函式 (Function) 與預存程序 (Stored Procedure) 之間的其中一項差異在於，函式：", options: ["必須有傳回值", "無法接受參數", "無法包含交易"], ans: "必須有傳回值" },
+            { q: "您刪除了 Order 資料表中的資料列，OrderItem 資料表中的對應資料列也被自動刪除了。這是下列其中一種程序的範例：", options: ["串聯刪除 (Cascade Delete)", "骨牌法刪除 (Domino Delete)", "繼承法刪除 (Inherited Delete)"], ans: "串聯刪除 (Cascade Delete)" },
+            { q: "請問關聯式資料庫會使用哪一項功能來確保輸入資料行中的資料有效？", options: ["主索引鍵", "條件約束", "索引"], ans: "條件約束" }
+        ];
+
+        let scene, camera, renderer;
+        let isMobile = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+        let currentLevel = 0, gameState = 'INIT', enemies = [], doors = [], hitParticles = [];
+        let gameStartTime = 0, elapsedSeconds = 0, wrongAttempts = 0, finalScore = 0;
+        const BASE_SCORE = 5000;
+        let pitch = 0, yaw = 0; const playerSpeed = 15.0; let moveInput = { forward: 0, right: 0 }; 
+
+        // ==========================================
+        // Firebase 邏輯
+        // ==========================================
+        let db = null, currentUser = null, appId = 'default-app-id', leaderboardData = [], isFirebaseActive = false;
+
+        async function initFirebase() {
+            try {
+                if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                    const firebaseConfig = JSON.parse(__firebase_config);
+                    const app = initializeApp(firebaseConfig);
+                    const auth = getAuth(app); db = getFirestore(app);
+                    appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) await signInWithCustomToken(auth, __initial_auth_token);
+                    else await signInAnonymously(auth);
+
+                    onAuthStateChanged(auth, (user) => {
+                        currentUser = user;
+                        if (user) { isFirebaseActive = true; listenToLeaderboard(); }
+                    });
+                }
+            } catch (error) { console.error("Firebase init failed:", error); renderLeaderboard(); }
+        }
+
+        function listenToLeaderboard() {
+            if (!isFirebaseActive || !db || !currentUser) return;
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'leaderboard'), (snapshot) => {
+                let data = []; snapshot.forEach(doc => data.push(doc.data()));
+                data.sort((a, b) => (b.score !== a.score) ? b.score - a.score : a.time - b.time);
+                leaderboardData = data.slice(0, 50); renderLeaderboard();
+            }, (error) => console.error(error));
+        }
+
+        function renderLeaderboard() {
+            const tbody = document.getElementById('lb-body'); tbody.innerHTML = '';
+            if (leaderboardData.length === 0) { tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">目前無資料，成為第一位吧！</td></tr>'; return; }
+            leaderboardData.forEach((entry, i) => {
+                tbody.innerHTML += `<tr><td>${i + 1}</td><td>${escapeHTML(entry.name)}</td><td style="color:#00ffcc; font-weight:bold;">${entry.score}</td><td>${entry.time}s</td></tr>`;
+            });
+        }
+
+        async function submitScore() {
+            let name = document.getElementById('player-name').value.trim() || "無名英雄";
+            const btn = document.getElementById('submit-score-btn'); btn.disabled = true; btn.innerText = "傳送中...";
+            if (isFirebaseActive && db && currentUser) {
+                try {
+                    await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'leaderboard'), { name: name, time: elapsedSeconds, score: finalScore, timestamp: Date.now(), userId: currentUser.uid });
+                    document.getElementById('submit-section').innerHTML = '<p style="color:#00ffcc; font-weight:bold;">✅ 成績已上傳！</p>';
+                } catch (e) { btn.innerText = "傳送失敗"; btn.disabled = false; }
+            } else {
+                leaderboardData.push({name: name, time: elapsedSeconds, score: finalScore});
+                leaderboardData.sort((a, b) => b.score - a.score || a.time - b.time); renderLeaderboard();
+                document.getElementById('submit-section').innerHTML = '<p style="color:#00ffcc; font-weight:bold;">✅ 成績已記錄 (本地)</p>';
+            }
+        }
+        function escapeHTML(str) { return str.replace(/[&<>'"]/g, tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)); }
+
+        // ==========================================
+        // UI 流程控制與 Three.js 初始化
+        // ==========================================
+        
+        // 1. 使用者點擊初始化畫面 -> 啟動聲音 -> 顯示封面
+        document.getElementById('init-screen').addEventListener('click', () => {
+            document.getElementById('init-screen').style.display = 'none';
+            Sound.init(); 
+            Sound.playIntro(); // 播放開場音效
+            
+            document.getElementById('cover-screen').style.display = 'flex';
+            
+            // 2. 封面顯示 3 秒後 -> 進入主選單
+            setTimeout(() => {
+                document.getElementById('cover-screen').style.display = 'none';
+                document.getElementById('start-screen').style.display = 'flex';
+                gameState = 'START';
+            }, 3000);
+        });
+
+        function init3D() {
+            const canvas = document.getElementById('game-canvas');
+            renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x111111);
+            scene.fog = new THREE.Fog(0x111111, 10, 50);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 3, 0); camera.rotation.order = 'YXZ';
+
+            scene.add(new THREE.AmbientLight(0x404040, 1.5));
+            const pointLight = new THREE.PointLight(0x00ffcc, 1, 50);
+            pointLight.position.set(0, 15, 0); scene.add(pointLight);
+
+            createRoom(); window.addEventListener('resize', onWindowResize); setupControls();
+            initFirebase(); requestAnimationFrame(animate);
+        }
+
+        function createRoom() {
+            const roomSize = 40, wallHeight = 15;
+            const floorCanvas = document.createElement('canvas'); floorCanvas.width = 256; floorCanvas.height = 256;
+            const floorCtx = floorCanvas.getContext('2d'); floorCtx.fillStyle = '#222'; floorCtx.fillRect(0, 0, 256, 256);
+            floorCtx.fillStyle = '#333'; floorCtx.fillRect(0, 0, 128, 128); floorCtx.fillRect(128, 128, 128, 128);
+            const floorTex = new THREE.CanvasTexture(floorCanvas); floorTex.wrapS = THREE.RepeatWrapping; floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(roomSize/4, roomSize/4);
+
+            const floorGeo = new THREE.PlaneGeometry(roomSize, roomSize);
+            const floor = new THREE.Mesh(floorGeo, new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8 })); floor.rotation.x = -Math.PI / 2; scene.add(floor);
+            const ceil = new THREE.Mesh(floorGeo, new THREE.MeshStandardMaterial({ color: 0x111111 })); ceil.rotation.x = Math.PI / 2; ceil.position.y = wallHeight; scene.add(ceil);
+
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0x2a363b, roughness: 0.9 });
+            const wallGeo = new THREE.PlaneGeometry(roomSize, wallHeight);
+            const wallN = new THREE.Mesh(wallGeo, wallMat); wallN.position.set(0, wallHeight/2, -roomSize/2); scene.add(wallN);
+            const wallS = new THREE.Mesh(wallGeo, wallMat); wallS.position.set(0, wallHeight/2, roomSize/2); wallS.rotation.y = Math.PI; scene.add(wallS);
+            const wallE = new THREE.Mesh(wallGeo, wallMat); wallE.position.set(roomSize/2, wallHeight/2, 0); wallE.rotation.y = -Math.PI/2; scene.add(wallE);
+            const wallW = new THREE.Mesh(wallGeo, wallMat); wallW.position.set(-roomSize/2, wallHeight/2, 0); wallW.rotation.y = Math.PI/2; scene.add(wallW);
+            createDoors();
+        }
+
+        function createDoors() {
+            const doorGeo = new THREE.BoxGeometry(10, 10, 0.5);
+            const positions = [ { x: 0, y: 5, z: -19.5, ry: 0 }, { x: -19.5, y: 5, z: 0, ry: Math.PI / 2 }, { x: 19.5, y: 5, z: 0, ry: -Math.PI / 2 } ];
+            for(let i=0; i<3; i++) {
+                const door = new THREE.Mesh(doorGeo, new THREE.MeshBasicMaterial({ color: 0x555555 }));
+                door.position.set(positions[i].x, positions[i].y, positions[i].z);
+                door.rotation.y = positions[i].ry; door.visible = false; door.userData = { index: i, isCorrect: false };
+                scene.add(door); doors.push(door);
+            }
+        }
+
+        function updateDoorTexture(door, text) {
+            const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256; const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#1e847f'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.strokeRect(0,0, canvas.width, canvas.height);
+            ctx.fillStyle = 'white'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            
+            if(text.length > 15) {
+                ctx.font = 'bold 20px sans-serif';
+                ctx.fillText(text.substring(0, Math.ceil(text.length/2)), canvas.width/2, canvas.height/2 - 15);
+                ctx.fillText(text.substring(Math.ceil(text.length/2)), canvas.width/2, canvas.height/2 + 15);
+            } else if(text.length > 8) { ctx.font = 'bold 28px sans-serif'; ctx.fillText(text, canvas.width/2, canvas.height/2); }
+            else { ctx.font = 'bold 40px sans-serif'; ctx.fillText(text, canvas.width/2, canvas.height/2); }
+
+            door.material.map = new THREE.CanvasTexture(canvas); door.material.color.set(0xffffff); door.material.needsUpdate = true;
+        }
+
+        function startGame() {
+            currentLevel = 0; wrongAttempts = 0; gameStartTime = Date.now();
+            Sound.init();
+            Sound.startBGM(); // 開始遊戲播放背景音樂
+
+            document.getElementById('start-screen').style.display = 'none';
+            document.getElementById('game-over-screen').style.display = 'none';
+            document.getElementById('ui-layer').style.display = 'flex';
+            
+            document.getElementById('submit-section').innerHTML = `<input type="text" id="player-name" placeholder="輸入您的暱稱" maxlength="10"><button class="btn" id="submit-score-btn" style="margin-top:0;">送出成績</button>`;
+            document.getElementById('submit-score-btn').addEventListener('click', submitScore);
+
+            if(!isMobile) document.body.requestPointerLock(); else document.getElementById('mobile-controls').style.display = 'block';
+            startLevel();
+        }
+
+        function startLevel() {
+            gameState = 'PLAYING'; camera.position.set(0, 3, 0); pitch = 0; yaw = 0; camera.rotation.set(0,0,0);
+            document.getElementById('level-ui').innerText = `關卡: ${currentLevel + 1} / ${questions.length}`;
+            document.getElementById('question-box').style.display = 'none';
+            doors.forEach(d => d.visible = false);
+            spawnEnemies(3 + currentLevel); updateEnemyUI();
+        }
+
+        function spawnEnemies(count) {
+            enemies.forEach(e => scene.remove(e)); enemies = [];
+            const geo = new THREE.IcosahedronGeometry(1, 0), mat = new THREE.MeshPhongMaterial({ color: 0xff0044, emissive: 0x440011 });
+            for(let i=0; i<count; i++) {
+                const enemy = new THREE.Mesh(geo, mat); let rx, rz;
+                do { rx = (Math.random() - 0.5) * 30; rz = (Math.random() - 0.5) * 30; } while (Math.abs(rx) < 5 && Math.abs(rz) < 5);
+                enemy.position.set(rx, 2 + Math.random() * 4, rz); enemy.userData = { floatOffset: Math.random() * Math.PI * 2, speed: 1 + Math.random() };
+                scene.add(enemy); enemies.push(enemy);
+            }
+        }
+
+        function updateEnemyUI() {
+            document.getElementById('enemy-ui').innerText = `病毒: ${enemies.length}`;
+            if(enemies.length === 0 && gameState === 'PLAYING') triggerQuestionPhase();
+        }
+
+        function triggerQuestionPhase() {
+            gameState = 'QUESTION'; const qData = questions[currentLevel];
+            const qBox = document.getElementById('question-box');
+            qBox.innerText = "【資料庫考題】\n" + qData.q + "\n\n(請走向正確答案的門)"; qBox.style.display = 'block';
+
+            let options = [...qData.options].sort(() => Math.random() - 0.5);
+            for(let i=0; i<3; i++) {
+                const door = doors[i]; door.visible = true; door.userData.isCorrect = (options[i] === qData.ans);
+                updateDoorTexture(door, options[i]);
+            }
+        }
+
+        function calculateScore() { return Math.max(0, BASE_SCORE - (elapsedSeconds * 5) - (wrongAttempts * 500)); }
+
+        function updateHUD() {
+            if(gameState === 'PLAYING' || gameState === 'QUESTION') {
+                elapsedSeconds = Math.floor((Date.now() - gameStartTime) / 1000);
+                document.getElementById('time-ui').innerText = `時間: ${elapsedSeconds}s`;
+                document.getElementById('score-ui').innerText = `分數: ${calculateScore()}`;
+            }
+        }
+
+        const raycaster = new THREE.Raycaster();
+        function shoot() {
+            if(gameState !== 'PLAYING') return;
+            Sound.playLaser(); // 播放雷射音效
+
+            raycaster.setFromCamera(new THREE.Vector2(0,0), camera);
+            const intersects = raycaster.intersectObjects(enemies);
+
+            const material = new THREE.LineBasicMaterial({ color: 0x00ffcc, linewidth: 2 });
+            const startPt = camera.position.clone().add(new THREE.Vector3(0.5, -0.5, 0).applyQuaternion(camera.quaternion));
+            const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+            const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([startPt, startPt.clone().add(dir.multiplyScalar(50))]), material);
+            scene.add(line); setTimeout(() => scene.remove(line), 100);
+
+            if(intersects.length > 0) {
+                Sound.playExplosion(); // 擊中爆炸音效
+                const hitEnemy = intersects[0].object; createHitParticle(hitEnemy.position);
+                scene.remove(hitEnemy); enemies = enemies.filter(e => e !== hitEnemy); updateEnemyUI();
+            }
+        }
+
+        function createHitParticle(pos) {
+            const p = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffaa00, transparent: true }));
+            p.position.copy(pos); scene.add(p); hitParticles.push({ mesh: p, life: 1.0 });
+        }
+
+        function checkDoorCollisions() {
+            if(gameState !== 'QUESTION') return;
+            for(let door of doors) {
+                if(!door.visible) continue;
+                const dx = camera.position.x - door.position.x, dz = camera.position.z - door.position.z;
+                if(Math.sqrt(dx*dx + dz*dz) < 3.0) {
+                    if(door.userData.isCorrect) {
+                        Sound.playCorrect(); // 答對音效
+                        currentLevel++;
+                        if(currentLevel >= questions.length) showVictory(); else startLevel();
+                    } else {
+                        Sound.playWrong(); // 答錯音效
+                        wrongAttempts++;
+                        document.getElementById('damage-flash').style.opacity = '0.5';
+                        setTimeout(() => document.getElementById('damage-flash').style.opacity = '0', 200);
+                        camera.position.set(0, 3, 0); 
+                    }
+                }
+            }
+        }
+
+        function showVictory() {
+            gameState = 'END'; finalScore = calculateScore();
+            Sound.stopBGM(); Sound.playVictory(); // 停止BGM，播勝利音效
+            
+            document.exitPointerLock?.(); document.getElementById('mobile-controls').style.display = 'none'; document.getElementById('ui-layer').style.display = 'none';
+            document.getElementById('final-time').innerText = elapsedSeconds; document.getElementById('final-score').innerText = finalScore;
+            document.getElementById('game-over-screen').style.display = 'flex';
+        }
+
+        function setupControls() {
+            document.getElementById('start-btn').addEventListener('click', startGame);
+            document.getElementById('restart-btn').addEventListener('click', startGame);
+
+            document.addEventListener('mousemove', (e) => {
+                if(document.pointerLockElement === document.body) {
+                    yaw -= e.movementX * 0.002; pitch -= e.movementY * 0.002; pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch));
+                    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+                }
+            });
+            document.addEventListener('keydown', (e) => {
+                switch(e.code) { case 'KeyW': case 'ArrowUp': moveInput.forward = 1; break; case 'KeyS': case 'ArrowDown': moveInput.forward = -1; break; case 'KeyA': case 'ArrowLeft': moveInput.right = -1; break; case 'KeyD': case 'ArrowRight': moveInput.right = 1; break; }
+            });
+            document.addEventListener('keyup', (e) => {
+                switch(e.code) { case 'KeyW': case 'ArrowUp': case 'KeyS': case 'ArrowDown': moveInput.forward = 0; break; case 'KeyA': case 'ArrowLeft': case 'KeyD': case 'ArrowRight': moveInput.right = 0; break; }
+            });
+            document.addEventListener('mousedown', () => { if(document.pointerLockElement === document.body) shoot(); });
+
+            if(isMobile) {
+                const zone = document.getElementById('joystick-zone'), knob = document.getElementById('joystick-knob');
+                let touchId = null; const center = {x: 75, y: 75};
+
+                const updateJoystick = (t) => {
+                    const rect = zone.getBoundingClientRect(); let tx = t.clientX - rect.left, ty = t.clientY - rect.top;
+                    const dx = tx - center.x, dy = ty - center.y, dist = Math.sqrt(dx*dx + dy*dy);
+                    if(dist > 50) { tx = center.x + (dx/dist)*50; ty = center.y + (dy/dist)*50; }
+                    knob.style.transform = `translate(calc(-50% + ${tx - center.x}px), calc(-50% + ${ty - center.y}px))`;
+                    moveInput.right = (tx - center.x) / 50; moveInput.forward = -(ty - center.y) / 50;
+                };
+
+                zone.addEventListener('touchstart', (e) => { e.preventDefault(); if(touchId===null){ touchId=e.changedTouches[0].identifier; updateJoystick(e.changedTouches[0]); }});
+                zone.addEventListener('touchmove', (e) => { e.preventDefault(); for(let t of e.changedTouches) if(t.identifier===touchId) updateJoystick(t); });
+                const endJ = (e) => { e.preventDefault(); for(let t of e.changedTouches) if(t.identifier===touchId){ touchId=null; knob.style.transform='translate(-50%,-50%)'; moveInput={forward:0, right:0}; }};
+                zone.addEventListener('touchend', endJ); zone.addEventListener('touchcancel', endJ);
+
+                const lookZone = document.getElementById('look-zone');
+                let lookId = null, lastT = {x:0, y:0}, tStart = 0;
+                lookZone.addEventListener('touchstart', (e) => { e.preventDefault(); if(lookId===null){ const t=e.changedTouches[0]; lookId=t.identifier; lastT={x:t.clientX, y:t.clientY}; tStart=Date.now(); }});
+                lookZone.addEventListener('touchmove', (e) => { e.preventDefault(); for(let t of e.changedTouches) if(t.identifier===lookId){ yaw-=(t.clientX-lastT.x)*0.005; pitch-=(t.clientY-lastT.y)*0.005; pitch=Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch)); camera.rotation.set(pitch, yaw, 0, 'YXZ'); lastT={x:t.clientX, y:t.clientY}; }});
+                const endL = (e) => { e.preventDefault(); for(let t of e.changedTouches) if(t.identifier===lookId){ lookId=null; if(Date.now()-tStart < 200) shoot(); }};
+                lookZone.addEventListener('touchend', endL); lookZone.addEventListener('touchcancel', endL);
+            }
+        }
+
+        const clock = new THREE.Clock();
+        function animate() {
+            requestAnimationFrame(animate); const delta = Math.min(clock.getDelta(), 0.1);
+            if(gameState === 'PLAYING' || gameState === 'QUESTION') {
+                updateHUD();
+                const dir = new THREE.Vector3(), front = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(0, yaw, 0)), right = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(0, yaw, 0));
+                dir.copy(front).multiplyScalar(moveInput.forward).add(right.multiplyScalar(moveInput.right));
+                if(dir.lengthSq() > 0) dir.normalize();
+                const vel = dir.multiplyScalar(playerSpeed * delta), nx = camera.position.x + vel.x, nz = camera.position.z + vel.z;
+                if(nx > -18 && nx < 18) camera.position.x = nx; if(nz > -18 && nz < 18) camera.position.z = nz;
+
+                const time = clock.getElapsedTime();
+                enemies.forEach(e => { e.rotation.x += delta * e.userData.speed; e.rotation.y += delta * e.userData.speed; e.position.y = 3 + Math.sin(time * 2 + e.userData.floatOffset) * 1.5; });
+                checkDoorCollisions();
+            }
+
+            for(let i = hitParticles.length - 1; i >= 0; i--) {
+                const p = hitParticles[i]; p.life -= delta * 3; p.mesh.scale.addScalar(delta * 5); p.mesh.material.opacity = p.life;
+                if(p.life <= 0) { scene.remove(p.mesh); hitParticles.splice(i, 1); }
+            }
+            renderer.render(scene, camera);
+        }
+        function onWindowResize() { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); }
+
+        window.onload = init3D;
+    </script>
+</body>
+</html>
